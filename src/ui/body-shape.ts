@@ -32,6 +32,7 @@ import {
   isIgnorableNode,
   normalizedText,
   safeQueryAll,
+  safeQueryAny,
 } from '../transform/node-utils.js';
 
 /**
@@ -87,7 +88,7 @@ const DATA_TABLE_MIN_ROWS = 3;
  * wrapper a grid merely frames a message that would have looked better inline.
  */
 function isDataTable(table: Element): boolean {
-  if (safeQueryAll(table, 'th').length > 0) return true;
+  if (safeQueryAny(table, 'th')) return true;
   return safeQueryAll(table, 'tr').length >= DATA_TABLE_MIN_ROWS;
 }
 

@@ -6,6 +6,25 @@ between its tag and the one before it (`git log v0.2.5..v0.2.6`, say).
 
 ## [Unreleased]
 
+### Fixed
+
+- **A long reply chain no longer freezes the view.** A thread where every
+  message quotes the whole conversation inside the one before it (56 Gmail
+  messages, the newest 2.7 MB of HTML) froze a host's reader for 51 seconds
+  while the bodies were split into bubbles. Two costs grew with the square of
+  the body, and both are gone; the bubbles come out exactly as before:
+  - The checks that judge each element of a body (is it a block of its own,
+    does it hold a quote, is it empty) listed every matching element inside it
+    just to learn whether there was one. They now stop at the first match.
+  - Every quoted message was cut out of a full copy of the body, so a body was
+    copied once per quote level, and again for each older message carrying
+    the same history. `sliceBetween` now copies only what ends up in the
+    slice, the way `Range.cloneContents` does.
+
+  The iOS and Android page and `EmailChatCore` are rebuilt with the first fix.
+  They clean each mail on its own and never cut a body into quoted messages,
+  so the second does not reach them.
+
 ### Security
 
 - **`dompurify` is now `^3.5.0` (3.5.1) and `postal-mime` `4.0.11`**, which

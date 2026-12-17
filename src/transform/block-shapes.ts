@@ -21,7 +21,7 @@
  * object where a contributor reviewing that rule can see them, instead of being
  * buried in a shared module they have no reason to open.
  */
-import { normalizedText, safeMatches, safeQueryAll } from './node-utils.js';
+import { normalizedText, safeMatches, safeQueryAll, safeQueryAny } from './node-utils.js';
 
 /**
  * Containers of quoted history — a guard, not a target.
@@ -53,7 +53,7 @@ const LEAF_SELECTOR = 'p, div, td, li, span, font';
  */
 export function containsQuote(element: Element): boolean {
   if (safeMatches(element, QUOTE_CONTAINER_SELECTOR)) return true;
-  return safeQueryAll(element, QUOTE_CONTAINER_SELECTOR).length > 0;
+  return safeQueryAny(element, QUOTE_CONTAINER_SELECTOR);
 }
 
 /**
@@ -65,7 +65,7 @@ export function containsQuote(element: Element): boolean {
  * other block children; a gateway's banner line does not.
  */
 export function isLeafBlock(element: Element): boolean {
-  return safeQueryAll(element, NESTED_BLOCK_SELECTOR).length === 0;
+  return !safeQueryAny(element, NESTED_BLOCK_SELECTOR);
 }
 
 /**
@@ -161,7 +161,7 @@ export function isContactCard(phonePattern: RegExp, webPattern: RegExp, maxChars
     if (containsQuote(element)) return false;
     // A logo image OR a table layout — the two shapes rich signatures take. A
     // text-only signature is still table-structured when an editor made it.
-    if (!safeQueryAll(element, 'img').length && element.tagName !== 'TABLE') return false;
+    if (!safeQueryAny(element, 'img') && element.tagName !== 'TABLE') return false;
 
     const text = normalizedText(element);
     if (text.length > maxChars) return false;

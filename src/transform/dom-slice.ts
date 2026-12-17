@@ -14,16 +14,28 @@
  * worked in a browser, which is the opposite of what `@sarv-in/email-chat-view/transform`
  * promises.
  *
- * So the slice is done by subtraction instead: deep-clone the whole root, then
- * delete everything outside the wanted region. Only `childNodes`, `parentNode`
- * and `removeChild` are involved — the parts of the DOM every implementation
- * gets right — and the result preserves ancestor nesting exactly the way
- * `cloneContents` does, because the ancestors were never taken apart.
+ * So the slice is built by hand, the way `cloneContents` builds one: walk down
+ * from the root along the paths to the two boundaries and, at each level,
+ * deep-clone the children wholly inside the bounds, shallow-clone the child that
+ * holds a boundary and descend into it, and skip everything outside. Only
+ * `childNodes`, `cloneNode` and `appendChild` are involved — the parts of the
+ * DOM every implementation gets right — and ancestor nesting survives exactly
+ * as `cloneContents` keeps it: an ancestor of a boundary comes back as a copy
+ * holding only its in-bounds part.
  *
- * Boundaries are addressed by CHILD-INDEX PATH rather than by identity, since
- * the caller holds nodes from the original tree and the deletions happen in the
- * clone. `cloneNode(true)` is structure-preserving, so the same path lands on
- * the same node.
+ * It used to be done by subtraction: deep-clone the whole root, then delete
+ * everything outside the wanted region. Same result, but every slice paid for
+ * the whole document, and a body is sliced once per quote level. In a reply
+ * chain each message quotes the whole conversation inside the one before it, so
+ * that was O(document × levels) per body, repeated for every older message of
+ * the thread carrying its own history: a 56-message Gmail thread spent seven
+ * seconds here with the reader frozen. Now a slice costs what it returns plus
+ * the two boundary paths.
+ *
+ * Boundaries are addressed by CHILD-INDEX PATH, computed against the original
+ * tree: at each level of the walk the path names the one child that holds the
+ * boundary, and two paths compare in document order without
+ * `compareDocumentPosition` (see {@link comparePaths}).
  */
 
 /** `NodeFilter.SHOW_TEXT`. `NodeFilter` is undefined outside a browser. */
@@ -154,11 +166,17 @@ export interface SliceBounds {
  * fragment because every caller immediately wants `innerHTML` or wants to run
  * element-level strip passes over it, and a fragment supports neither.
  *
- * A boundary that cannot be located in the clone is IGNORED rather than
- * treated as an error, matching what the `Range` code did with its try/catch:
- * a boundary that will not resolve means "do not cut on this side", which
- * yields a larger segment. Too much text in a bubble is a visible, recoverable
- * flaw; a boundary failure that silently emptied the message would not be.
+ * A boundary that cannot be used is IGNORED rather than treated as an error,
+ * matching what the `Range` code did with its try/catch: it means "do not cut
+ * on this side", which yields a larger segment. Too much text in a bubble is a
+ * visible, recoverable flaw; a boundary failure that silently emptied the
+ * message would not be. A boundary cannot be used when it is not inside `root`
+ * (or is `root` itself), and a start cannot be used when it does not come
+ * before the end — the same node, inside it, or after it — so the slice runs
+ * from the beginning to the end boundary instead.
+ *
+ * A start that CONTAINS the end has nothing after it that is also before the
+ * end, so that slice holds only empty copies of the start's ancestors.
  */
 export function sliceBetween(root: Element, bounds: SliceBounds = {}): Element {
   // No fallback for a root without an `ownerDocument`, and it was tried: a
@@ -168,25 +186,63 @@ export function sliceBetween(root: Element, bounds: SliceBounds = {}): Element {
   // have moved the failure one line down while reading as protection.
   const holder = root.ownerDocument.createElement('div');
 
-  // Paths are computed against the ORIGINAL tree, before anything is cloned:
-  // afterwards the boundary nodes belong to a tree the clone knows nothing of.
-  const startPath = bounds.startAfter ? pathTo(bounds.startAfter, root) : null;
-  const endPath = bounds.endBefore ? pathTo(bounds.endBefore, root) : null;
+  const endPath = boundaryPath(bounds.endBefore, root);
+  let startPath = boundaryPath(bounds.startAfter, root);
+  // The rule the subtraction this replaced followed without stating it: it cut
+  // the end first, which took a start at, inside or after the end boundary
+  // away with it, and a start it could not find again was ignored.
+  if (startPath && endPath && comparePaths(startPath, endPath) >= 0) startPath = null;
 
-  const copy = root.cloneNode(true) as Element;
-
-  // End first. Removing the tail cannot move anything that precedes it, so the
-  // start path stays valid; doing it the other way round would invalidate the
-  // end path the moment the head was deleted.
-  if (endPath) {
-    const endNode = nodeAtPath(copy, endPath);
-    if (endNode) removeFromNodeOnward(endNode, copy);
+  // A work list rather than recursion: the walk goes as deep as the boundaries
+  // sit, and a mail body nests as deep as whoever wrote it likes.
+  const pending: SliceStep[] = [
+    { source: root, copy: holder, depth: 0, start: startPath, end: endPath },
+  ];
+  for (let step = pending.pop(); step; step = pending.pop()) {
+    const { source, copy, depth } = step;
+    const children = source.childNodes;
+    // The children before the one holding the start, and after the one holding
+    // the end, are outside the slice: never visited, never copied.
+    const first = step.start ? step.start[depth]! : 0;
+    const last = step.end ? step.end[depth]! : children.length - 1;
+    for (let index = first; index <= last; index += 1) {
+      const child = children[index]!;
+      const start = index === first ? step.start : null;
+      const end = index === last ? step.end : null;
+      if (!start && !end) {
+        copy.appendChild(child.cloneNode(true)); // wholly inside the bounds
+        continue;
+      }
+      // The boundary node itself: content starts after it, or ends before it.
+      if (start?.length === depth + 1 || end?.length === depth + 1) continue;
+      // An ancestor of a boundary: copy the node alone, then its in-bounds part.
+      const shell = copy.appendChild(child.cloneNode(false));
+      pending.push({ source: child, copy: shell, depth: depth + 1, start, end });
+    }
   }
-  if (startPath) {
-    const startNode = nodeAtPath(copy, startPath);
-    if (startNode) removeUpToNodeInclusive(startNode, copy);
-  }
-
-  while (copy.firstChild) holder.appendChild(copy.firstChild);
   return holder;
+}
+
+/** One node of the {@link sliceBetween} walk that holds a boundary below it. */
+interface SliceStep {
+  /** The node in the ORIGINAL tree. */
+  readonly source: Node;
+  /** Its copy in the slice, which the in-bounds children are appended to. */
+  readonly copy: Node;
+  /** How far below `root` `source` sits: the index into a path for its children. */
+  readonly depth: number;
+  /** The path to the start boundary when it lies inside `source`, else null. */
+  readonly start: readonly number[] | null;
+  /** The path to the end boundary when it lies inside `source`, else null. */
+  readonly end: readonly number[] | null;
+}
+
+/**
+ * The path to a boundary that can cut, or null. `root` itself cuts nothing:
+ * none of `root` lies before or after it.
+ */
+function boundaryPath(node: Node | null | undefined, root: Node): number[] | null {
+  if (!node) return null;
+  const path = pathTo(node, root);
+  return path?.length ? path : null;
 }

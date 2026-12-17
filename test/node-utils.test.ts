@@ -1,4 +1,4 @@
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 
 import {
   isElement,
@@ -8,6 +8,7 @@ import {
   normalizedText,
   safeMatches,
   safeQueryAll,
+  safeQueryAny,
 } from '../src/transform/node-utils.js';
 
 import { parseBody } from './helpers/parser.js';
@@ -146,5 +147,36 @@ describe('safeMatches / safeQueryAll', () => {
     expect(() => body.querySelectorAll('div[[broken')).toThrow();
     expect(safeQueryAll(body, 'div[[broken')).toEqual([]);
     expect(safeMatches(body.firstElementChild as Element, 'div[[broken')).toBe(false);
+  });
+});
+
+describe('safeQueryAny', () => {
+  // Regression: answers what safeQueryAll(…).length answered, so every check
+  // that moved to it keeps its verdict.
+  it('says whether any descendant matches', () => {
+    const body = parseBody('<div class="a"><span class="b">1</span></div>');
+    expect(safeQueryAny(body, '.b')).toBe(true);
+    expect(safeQueryAny(body, '.c')).toBe(false);
+    expect(safeQueryAny(body.querySelector('.b') as Element, '.b')).toBe(false);
+  });
+
+  // Regression: the reader's window froze for 30 seconds on a 2.7 MB reply
+  // chain because every element listed ALL of its matching descendants just to
+  // learn whether there was one. Breaks if this goes back to building the list.
+  it('asks for the first match and never lists them all', () => {
+    const body = parseBody('<div><p>1</p><p>2</p><p>3</p></div>');
+    const list = vi.spyOn(body, 'querySelectorAll');
+    const first = vi.spyOn(body, 'querySelector');
+    expect(safeQueryAny(body, 'p')).toBe(true);
+    expect(list).not.toHaveBeenCalled();
+    expect(first).toHaveBeenCalledTimes(1);
+  });
+
+  // Regression: a contributed rule's exotic selector must degrade to "no
+  // match", never take down the render.
+  it('degrades to no-match on a selector the engine cannot parse', () => {
+    const body = parseBody('<div>x</div>');
+    expect(() => body.querySelector('div[[broken')).toThrow();
+    expect(safeQueryAny(body, 'div[[broken')).toBe(false);
   });
 });

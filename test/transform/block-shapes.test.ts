@@ -7,7 +7,7 @@
  * over-fires needs a wrong class to be present; a shape rule needs only a short
  * email with a phone number in it, which people send every day.
  */
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 
 import { bannerPattern } from '../../src/rules/banner.js';
 import {
@@ -62,6 +62,48 @@ describe('isLeafBlock', () => {
       expect(isLeafBlock(firstElement(`<div><${tag}>x</${tag}></div>`))).toBe(false);
     },
   );
+});
+
+describe('per-element checks on a long reply chain', () => {
+  /**
+   * A reply chain the way mail clients build one: each message quotes the
+   * whole conversation inside the one before it, so the nesting is as deep as
+   * the thread is long and every element sits above most of the others.
+   */
+  function replyChain(depth: number): Element {
+    let html = '<p>first message</p>';
+    for (let i = 1; i < depth; i++) {
+      html = `<div><p>reply ${i}</p><table><tr><td>sig ${i}</td></tr></table><blockquote>${html}</blockquote></div>`;
+    }
+    return firstElement(`<div>${html}</div>`);
+  }
+
+  // Regression: isLeafBlock and containsQuote run on every element of a body.
+  // Listing each element's matching descendants to test the list for
+  // emptiness is quadratic in the body, and on a real 56-message thread it
+  // froze the reader for 30 seconds. They must stop at the first match.
+  it('never lists descendants to answer isLeafBlock or containsQuote', () => {
+    const root = replyChain(40);
+    const all = [root, ...Array.from(root.querySelectorAll('*'))];
+    // Spy where querySelectorAll is defined, so every element type is covered.
+    let owner: object | null = root;
+    while (owner && !Object.prototype.hasOwnProperty.call(owner, 'querySelectorAll'))
+      owner = Object.getPrototypeOf(owner);
+    const list = vi.spyOn(owner as Element, 'querySelectorAll');
+    try {
+      const leaves = all.filter(isLeafBlock).length;
+      const quoting = all.filter(containsQuote).length;
+      expect(list).not.toHaveBeenCalled();
+      // The verdicts are the ones the list-building version gave.
+      expect(leaves).toBe(
+        all.filter((el) => el.querySelectorAll('p, div, table, ul, ol, blockquote').length === 0)
+          .length,
+      );
+      expect(quoting).toBeGreaterThan(0);
+    } finally {
+      list.mockRestore();
+    }
+  });
 });
 
 describe('distinctDomainCount', () => {

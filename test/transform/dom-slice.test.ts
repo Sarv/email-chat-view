@@ -10,6 +10,9 @@ import {
   sliceBetween,
 } from '../../src/transform/dom-slice.js';
 import { parseBody, squash } from '../helpers/parser.js';
+import { runSliceDifferential, subtreeNodes } from '../helpers/random-tree.js';
+import { referenceSliceBetween } from '../helpers/reference-slice.js';
+import { gmailReplyChain, sliceCosts } from '../helpers/reply-chain.js';
 
 /** The node whose text is exactly `text`, searched breadth-first over childNodes. */
 function findByText(root: Element, text: string): Node {
@@ -235,5 +238,125 @@ describe('sliceBetween', () => {
       endBefore: findByText(body, 'd'),
     });
     expect(slice.textContent).toBe('bc');
+  });
+
+  // Regression: the root is not a boundary. Nothing of it lies before or after
+  // it, so treating it as one could only empty the slice.
+  it('ignores the root itself as a boundary', () => {
+    const body = parseBody('<p>a</p><p>b</p>');
+    expect(squash(sliceBetween(body, { startAfter: body }).innerHTML)).toBe('<p>a</p><p>b</p>');
+    expect(squash(sliceBetween(body, { endBefore: body }).innerHTML)).toBe('<p>a</p><p>b</p>');
+    const last = body.lastChild!;
+    expect(squash(sliceBetween(body, { startAfter: body, endBefore: last }).innerHTML)).toBe(
+      '<p>a</p>',
+    );
+  });
+
+  // Regression: a start at, inside or after the end boundary is ignored and
+  // the segment runs from the top to the end, as the subtraction gave it.
+  // Honouring it instead would give an empty or inverted segment, and a quoted
+  // message would vanish.
+  it('ignores a start that does not come before the end', () => {
+    const body = parseBody('<p>one</p><div class="end"><b>inside</b></div><p>after</p>');
+    const end = body.querySelector('.end')!;
+    for (const start of [end, end.firstChild!, end.firstChild!.firstChild!, body.lastChild!]) {
+      expect(squash(sliceBetween(body, { startAfter: start, endBefore: end }).innerHTML)).toBe(
+        '<p>one</p>',
+      );
+    }
+  });
+
+  // Deliberately kept from 0.2.7, not an ideal: a start that CONTAINS the end
+  // has nothing after it that is also before the end, so only empty copies of
+  // the start's ancestors come back (a `Range` would return nothing at all;
+  // neither has any content, and a segment without content is dropped). Breaks
+  // if the slice starts copying the start node itself, or what precedes it.
+  it('returns only empty ancestors when the start contains the end (0.2.7 shape)', () => {
+    const body = parseBody('<div class="outer">w<p class="s">x<b>end</b>y</p>z</div><p>after</p>');
+    const slice = sliceBetween(body, {
+      startAfter: body.querySelector('.s')!,
+      endBefore: body.querySelector('b')!,
+    });
+    expect(slice.innerHTML).toBe('<div class="outer"></div>');
+  });
+
+  // Regression: an attribution is often a bare text node, and Outlook wraps its
+  // quotes in conditional comments. Both must cut exactly, with the nodes in
+  // between kept as they are.
+  it('cuts at text and comment boundaries', () => {
+    const body = parseBody('<div>keep<!--a-->middle<br>more<!--b-->drop</div>');
+    const [, open, , , , close] = Array.from(body.firstChild!.childNodes);
+    expect(sliceBetween(body, { startAfter: open, endBefore: close }).innerHTML).toBe(
+      '<div>middle<br>more</div>',
+    );
+    expect(sliceBetween(body, { startAfter: body.firstChild!.firstChild }).innerHTML).toBe(
+      '<div><!--a-->middle<br>more<!--b-->drop</div>',
+    );
+  });
+
+  // Regression: bounds at the first and last child, and bounds side by side.
+  // An off-by-one at either end of the walk shows up here as a line of
+  // someone else's message in a bubble, or a lost first line.
+  it('handles bounds at the edges and next to each other', () => {
+    const body = parseBody('<p>first</p><p>mid</p><p>last</p><div><i>a</i><i>b</i></div>');
+    const [first, mid, last, wrapper] = Array.from(body.childNodes);
+    expect(sliceBetween(body, { startAfter: first, endBefore: last }).innerHTML).toBe('<p>mid</p>');
+    expect(sliceBetween(body, { startAfter: first, endBefore: mid }).innerHTML).toBe('');
+    expect(sliceBetween(body, { endBefore: first }).innerHTML).toBe('');
+    expect(sliceBetween(body, { startAfter: wrapper }).innerHTML).toBe('');
+    const [a, b] = Array.from(wrapper!.childNodes);
+    expect(sliceBetween(body, { startAfter: a, endBefore: b }).innerHTML).toBe('<div></div>');
+  });
+
+  // Regression: what is copied is copied whole — attributes in their order,
+  // comments, entities. A slice that rebuilt elements from tag names would
+  // drop the quote's styling and every link.
+  it('copies attributes, comments and text exactly', () => {
+    const html =
+      '<div class="q" data-x="1 &amp; 2" style="color:red"><!-- c --><a href="https://x.test/?a=1&amp;b=2">t &lt; u</a>cut</div>';
+    const body = parseBody(html);
+    const cut = body.firstChild!.lastChild!;
+    const slice = sliceBetween(body, { endBefore: cut });
+    // Against the source's own serialisation: linkedom writes `&` in an
+    // attribute unescaped, a browser as `&amp;`.
+    expect(slice.innerHTML).toBe(body.innerHTML.replace('</a>cut</div>', '</a></div>'));
+    expect(slice.innerHTML).toBe(referenceSliceBetween(body, { endBefore: cut }).innerHTML);
+  });
+
+  it('returns an empty slice for an empty root', () => {
+    const body = parseBody('');
+    const foreign = parseBody('<p>x</p>').firstChild;
+    expect(sliceBetween(body).innerHTML).toBe('');
+    expect(sliceBetween(body, { startAfter: foreign, endBefore: foreign }).innerHTML).toBe('');
+  });
+});
+
+describe('sliceBetween against the 0.2.7 implementation', () => {
+  // Regression: the slice was rewritten from "clone everything, delete what is
+  // outside" to "copy only what is inside", for speed. It must give the same
+  // answer for every input, the odd ones included: a case where the two
+  // disagree is a bubble that silently gained or lost part of a message.
+  // Seeded: a failure names its seed, tree and case, and reproduces.
+  it('agrees node for node on 12,000 random trees and bounds', () => {
+    const document = parseBody('').ownerDocument;
+    expect(runSliceDifferential(document, 20261203, 600, 20)).toBe(12000);
+  }, 60_000);
+});
+
+describe('sliceBetween on a long reply chain', () => {
+  // Regression: a 56-message Gmail thread froze the reader, 7.5 s of it in
+  // this function: every segment deep-cloned the WHOLE body and then deleted
+  // all but that segment, so a body cost document × quote levels, and every
+  // older message repeated that for its own history. Breaks if a slice copies
+  // anything that does not end up in it, the whole body above all.
+  it('copies only the nodes each segment holds', () => {
+    const body = parseBody(gmailReplyChain(40));
+    const costs = sliceCosts(body);
+    expect(costs).toHaveLength(40);
+    expect(costs.filter((cost) => cost.copiedWholeBody)).toEqual([]);
+    expect(costs.map((cost) => cost.cloned)).toEqual(costs.map((cost) => cost.sliceNodes));
+    // And so no segment comes near the size of the body, as each one did.
+    const bodyNodes = subtreeNodes(body).length;
+    expect(Math.max(...costs.map((cost) => cost.cloned))).toBeLessThan(bodyNodes / 4);
   });
 });

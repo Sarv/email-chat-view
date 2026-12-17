@@ -73,7 +73,7 @@ export function isIgnorableNode(node: Node): boolean {
   if (element.tagName === 'BR' || element.tagName === 'HR') return true;
   if (visibleText(element)) return false;
   if (safeMatches(element, EMBEDDED_MEDIA_SELECTOR)) return false;
-  return !safeQueryAll(element, EMBEDDED_MEDIA_SELECTOR).length;
+  return !safeQueryAny(element, EMBEDDED_MEDIA_SELECTOR);
 }
 
 /** Children that carry meaning, in document order. See {@link isIgnorableNode}. */
@@ -119,5 +119,24 @@ export function safeQueryAll(root: Element, selector: string): Element[] {
     return Array.from(root.querySelectorAll(selector));
   } catch {
     return [];
+  }
+}
+
+/**
+ * Whether any descendant matches. False when the selector is unsupported.
+ *
+ * The question {@link safeQueryAll}`(…).length` used to answer, without
+ * building the list: the search stops at the first match. The checks that
+ * judge every element of a body ask it of each one, and on a long reply chain
+ * (every message quoting the whole conversation inside the one before it)
+ * listing each element's descendants visited the same nodes over and over,
+ * quadratic in the size of the body. A 2.7 MB thread of 56 such messages
+ * spent 30 seconds here, with the reader's window frozen.
+ */
+export function safeQueryAny(root: Element, selector: string): boolean {
+  try {
+    return root.querySelector(selector) !== null;
+  } catch {
+    return false;
   }
 }

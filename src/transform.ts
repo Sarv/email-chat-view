@@ -126,9 +126,10 @@ export { quoteDate } from './thread/thread-to-messages.js';
 export type { QuoteDate } from './thread/thread-to-messages.js';
 
 // --- Slicing a tree between two nodes ----------------------------------------
-// What a DOM `Range` would do, done with `childNodes` and `removeChild` because
-// `Range` is the least implemented corner of every server-side DOM. A splitter
-// built on the boundary detectors needs these to cut with.
+// What a DOM `Range` would do, done with `childNodes`, `cloneNode` and
+// `removeChild` because `Range` is the least implemented corner of every
+// server-side DOM. A splitter built on the boundary detectors needs these to
+// cut with.
 export {
   comparePaths,
   isPathPrefix,

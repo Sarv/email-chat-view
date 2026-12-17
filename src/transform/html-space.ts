@@ -15,7 +15,7 @@ import {
   foldNbsp,
   normalizedText,
   safeMatches,
-  safeQueryAll,
+  safeQueryAny,
   visibleText,
 } from './node-utils.js';
 
@@ -98,7 +98,7 @@ const VISIBLE_WITHOUT_TEXT = `${EMBEDDED_MEDIA_SELECTOR},hr,input,button`;
  */
 export function isEmptyElement(element: Element): boolean {
   if (safeMatches(element, VISIBLE_WITHOUT_TEXT)) return false;
-  if (safeQueryAll(element, VISIBLE_WITHOUT_TEXT).length) return false;
+  if (safeQueryAny(element, VISIBLE_WITHOUT_TEXT)) return false;
   return !normalizedText(element);
 }
 
