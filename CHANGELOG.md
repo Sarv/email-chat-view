@@ -6,6 +6,24 @@ between its tag and the one before it (`git log v0.2.5..v0.2.6`, say).
 
 ## [Unreleased]
 
+### Security
+
+- **`dompurify` is now `^3.5.0` (3.5.1) and `postal-mime` `4.0.11`**, which
+  clears every advisory `pnpm audit --prod` reported against 0.4.0. The two
+  high ones: a DOMPurify `SAFE_FOR_TEMPLATES` bypass (CVE-2026-144292), and
+  postal-mime spending quadratic CPU on a header of many joinable base64
+  encoded words (GHSA-f2hq-32vh-53cc), which a crafted message could make
+  `parseRawMail` do. The view never turns on `SAFE_FOR_TEMPLATES`, `IN_PLACE`,
+  an XHTML `PARSER_MEDIA_TYPE` or a hook, so none of the DOMPurify advisories
+  reached its sanitizer; the bump is for the copy a host installs, and for the
+  mobile page, which bundles it. Two things a host can notice from
+  postal-mime's fixes since 4.0.4:
+  `parseRawMail` now rejects a message of more than 10,000 MIME parts or
+  10,000 forwarded addresses, and some messages parse more correctly (an HTML
+  part's `<meta charset>` is honoured, text with no usable charset is read as
+  UTF-8 or Windows-1252, and comments, groups and quoted strings in an
+  address list are read the way RFC 5322 defines them).
+
 ## [0.4.0]
 
 ### Added

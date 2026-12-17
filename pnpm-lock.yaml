@@ -9,14 +9,14 @@ dependencies:
     specifier: ^2.10.0
     version: 2.10.1
   dompurify:
-    specifier: ^3.4.12
-    version: 3.4.14
+    specifier: ^3.5.0
+    version: 3.5.1
   email-addresses:
     specifier: ^5.0.0
     version: 5.0.0
   postal-mime:
-    specifier: 4.0.4
-    version: 4.0.4
+    specifier: 4.0.11
+    version: 4.0.11
 
 devDependencies:
   '@eslint/js':
@@ -2080,8 +2080,8 @@ packages:
       domelementtype: 3.0.0
     dev: true
 
-  /dompurify@3.4.14:
-    resolution: {integrity: sha512-dVoH9z+MY+C9IilgGCk3YfFqjLi3fChm2OiKJMzh6axrJ5qwxqWaZamgmHrpv22CN/KdbZJuGEGgfQoL00LTdg==}
+  /dompurify@3.5.1:
+    resolution: {integrity: sha512-9fRTM0QJhaSDzR2y4Ym59AW3J3wvNIsQrFQmDilCsExEA/Daks2t5UXh75tE38PB7v8S2/3+JP1UT89Zo9YvEg==}
     optionalDependencies:
       '@types/trusted-types': 2.0.7
     dev: false
@@ -3411,8 +3411,8 @@ packages:
     engines: {node: '>= 0.4'}
     dev: true
 
-  /postal-mime@4.0.4:
-    resolution: {integrity: sha512-LC9FypbNof/NfF07rHg5ev2zx6KwmqfcaGQPhSSdwJSnp04MImO+7ByCPh+3bkILupgMG5fn2WrThRy4WDqHoA==}
+  /postal-mime@4.0.11:
+    resolution: {integrity: sha512-T0zAqYnuSB8s+zL9WdiGj/2DeWeObEjqrcw2LWq+hgwpCSbLt7xujsFXn6Kgr1wsLl8DJh+v+lG9GQSQfMcUyA==}
     engines: {node: '>=20'}
     dev: false
 

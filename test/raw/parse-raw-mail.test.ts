@@ -190,4 +190,21 @@ describe('parseRawMail', () => {
     const mail = await parseRawMail(new Blob([PLAIN]));
     expect(mail.fromAddress).toBe('ann@acme.example');
   });
+
+  // Regression: postal-mime before 4.0.5 had no bound on the number of MIME
+  // parts, and a flat multipart of a million empty ones (7 MB) took 1.4 GB to
+  // parse. The CHANGELOG promises hosts this rejects instead; it breaks if the
+  // pin goes back past 4.0.5.
+  it('rejects a message of more than 10,000 MIME parts instead of parsing it', async () => {
+    const part = '--b\r\nContent-Type: text/plain\r\n\r\nx\r\n';
+    const raw = eml(
+      [
+        'From: ann@acme.example',
+        'MIME-Version: 1.0',
+        'Content-Type: multipart/mixed; boundary="b"',
+      ],
+      `${part.repeat(10_001)}--b--\r\n`,
+    );
+    await expect(parseRawMail(raw)).rejects.toThrow(/MIME part count/);
+  });
 });
